@@ -184,12 +184,5 @@ The main objective of CrowdShield is to provide an intelligent crowd-management 
 - Automatic emergency notifications
 - Deployment using Docker and cloud services
 
-## 👨‍💻 Author
-
-**Girivardhan Reddy**
-
-B.Tech – Computer Science & Engineering (AI & ML)
-
----
 
 ⭐ If you find this project useful, consider giving the repository a star!
