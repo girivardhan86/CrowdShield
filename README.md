@@ -2,7 +2,7 @@
 
 **AI-Powered Real-Time Crowd Monitoring and Safety System**
 
-CrowdShield is an AI-based crowd monitoring system that uses **YOLOv8, OpenCV, and Flask** to detect people in real time, monitor crowd density, identify high-density areas, generate alerts, and recommend safer routes to available gates.
+CrowdShield is an AI-based crowd monitoring system that uses **YOLOv8, OpenCV, and Flask** to detect people in real time, monitor crowd density, identify high-density areas, generate alerts, and recommend safer routes to available gates. 
 
 ## 🚀 Features
 
