@@ -1,0 +1,24 @@
+__pycache__/
+*.pyc
+
+.venv/
+venv/
+env/
+
+uploads/
+recordings/
+
+*.avi
+*.mp4
+*.mov
+
+.vscode/
+.idea/
+
+.env
+
+# Runtime datasets
+live_records.json
+
+# Optional: ignore YOLO model if too large
+# yolov8n.pt

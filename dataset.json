@@ -1,0 +1,20 @@
+[
+  {
+    "timestamp": "2025-08-28 12:33:49",
+    "filename": "11852698.jpg",
+    "people": 9,
+    "annotated_image": "uploads\\annotated_11852698.jpg"
+  },
+  {
+    "timestamp": "2026-07-01 09:04:51",
+    "filename": "IMG20220103073956.jpg",
+    "people": 7,
+    "annotated_image": "uploads\\annotated_IMG20220103073956.jpg"
+  },
+  {
+    "timestamp": "2026-10-06 15:42:39",
+    "filename": "IMG20220103073956.jpg",
+    "people": 7,
+    "annotated_image": "uploads\\annotated_IMG20220103073956.jpg"
+  }
+]

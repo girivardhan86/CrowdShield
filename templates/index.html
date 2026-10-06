@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>🛡️ CrowdShield – Nashik</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+</head>
+<body>
+  <header><h1>🛡️ CrowdShield – Nashik Safety Dashboard</h1></header>
+
+  <div class="live-feed card">
+    <h3>📺 Live Feed</h3>
+    <img src="/video"/>
+    <div class="button-row">
+      <button id="startRecording">▶️ Start Recording</button>
+      <button id="stopRecording">⏹️ Stop Recording</button>
+      <button id="openRecordings">📁 Recordings</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card"><h3>🔥 Heatmap</h3><div id="heat">Loading...</div></div>
+    <div class="card"><h3>🗺️ Live Map with Gates & Routes</h3>
+      <div id="map"></div>
+      <div class="button-row">
+        <button id="recommendRoute" class="warn">Suggest Best Gate</button>
+      </div>
+    </div>
+    <div class="card"><h3>🚨 Alerts</h3><pre id="alerts">loading…</pre></div>
+    <div class="card"><h3>⚠️ Emergencies</h3><pre id="emerg">loading…</pre>
+      <h4>Trigger Emergency</h4>
+      <button class="danger" id="emergencyPolice">🚓 Police (100)</button>
+      <button class="warn" id="emergencyAmbulance">🚑 Ambulance (108)</button>
+      <button class="fire" id="emergencyFireengine">🚒 Fire Engine</button>
+    </div>
+
+    <div class="card">
+      <h3>📸 Upload Image for People Count</h3>
+      <form id="uploadForm" enctype="multipart/form-data" method="post" action="/upload_image">
+        <label for="fileInput" class="custom-file">📂 Choose Image</label>
+        <input id="fileInput" type="file" name="image" accept="image/*" required>
+        <button type="submit">Upload & Count</button>
+      </form>
+      <div id="uploadResult"></div>
+    </div>
+
+    <div class="card"><h3>📂 Dataset Records</h3><pre id="dataset">Loading...</pre></div>
+
+    <div class="card">
+    <h3>📊 Live Records</h3>
+    <div>
+        <button id="startLive">▶️ Start</button>
+        <button id="stopLive">⏹️ Stop</button>
+        <button id="clearLive">🗑️ Clear</button>
+    </div>
+    <table id="liveTable">
+        <thead><tr><th>Time</th><th>People</th><th>FPS</th><th>Alerts</th></tr></thead>
+        <tbody></tbody>
+    </table>
+    </div>
+  </div>
+
+<script>
+const G = {{ g|tojson }};
+const MAX_CROWD = {{ cell_capacity|tojson }};
+const BASE_LAT = {{ lat|tojson }};
+const BASE_LON = {{ lon|tojson }};
+const CELL_DEG = {{ cell_deg|tojson }};
+</script>
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
