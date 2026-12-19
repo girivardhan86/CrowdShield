@@ -6,7 +6,7 @@ from collections import defaultdict, deque
 import json
 from datetime import datetime
 from heapq import heappush, heappop
-
+from database import save_live_record
 import cv2
 from flask import Flask, Response, jsonify, render_template, request, send_from_directory
 from flask_cors import CORS
@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from threading import Thread
 from werkzeug.utils import secure_filename
-
+from database import save_live_record
 # Optional MQTT (set MQTT_BROKER env to enable)
 try:
     import paho.mqtt.client as mqtt
@@ -33,7 +33,7 @@ MODEL_PATH = os.getenv("MODEL_PATH", "yolov8n.pt")  # auto-downloads if missing
 
 # --- Live dataset persistence (separate from /upload_image dataset) ---
 LIVE_DATASET_FILE = os.getenv("LIVE_DATASET_FILE", "live_records.json")
-SAVE_INTERVAL_SECONDS = int(os.getenv("SAVE_INTERVAL_SECONDS", 5))
+SAVE_INTERVAL_SECONDS = int(os.getenv("SAVE_INTERVAL_SECONDS", 30))
 
 LIVE_LOCK = threading.Lock()
 if os.path.exists(LIVE_DATASET_FILE):
@@ -343,157 +343,437 @@ def hottest_cell():
                 max_ratio = ratios[r][c]
                 src = (r, c)
     return src, max_ratio
-
 # ------------------- Detector Thread -------------------
+
+stop_flag = True
+detector_thread = None
+camera_lock = threading.Lock()
+
+
 def detector_loop():
     global stop_flag, LIVE_DATASET
+
     src = int(VIDEO_SOURCE) if str(VIDEO_SOURCE).isdigit() else VIDEO_SOURCE
     cap = cv2.VideoCapture(src)
-    if not cap.isOpened():
-        print(f"[ERROR] Unable to open VIDEO_SOURCE={VIDEO_SOURCE}. Detector won't run.")
-        return
 
-    model = YOLO(MODEL_PATH)
-    prev_t = time.time()
-    last_save_time = 0.0
+    try:
+        if not cap.isOpened():
+            print(f"[ERROR] Unable to open VIDEO_SOURCE={VIDEO_SOURCE}")
+            return
 
-    print("[DETECTOR] started")
-    while not stop_flag:
-        ok, frame = cap.read()
-        if not ok:
-            try:
-                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-            except Exception:
+        model = YOLO(MODEL_PATH)
+
+        prev_t = time.time()
+        last_save_time = 0.0
+
+        print("[DETECTOR] started")
+
+        while not stop_flag:
+
+            ok, frame = cap.read()
+
+            if not ok:
+                try:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                except Exception:
+                    pass
+
                 time.sleep(0.2)
-            continue
-
-        h, w = frame.shape[:2]
-        cell_w, cell_h = w / GRID_SIZE, h / GRID_SIZE
-
-        try:
-            results = model.predict(frame, imgsz=640, conf=0.35, classes=[0], verbose=False)
-        except Exception as e:
-            print(f"[YOLO] predict error: {e}")
-            time.sleep(0.1)
-            continue
-
-        person_boxes = []
-        total_people = 0
-        for r in results:
-            try:
-                boxes = r.boxes
-                if boxes is None:
-                    continue
-                for b in boxes:
-                    try:
-                        cls_id = int(b.cls[0])
-                    except Exception:
-                        cls_id = 0
-                    if cls_id == 0:
-                        try:
-                            x1, y1, x2, y2 = map(int, b.xyxy[0].tolist())
-                        except Exception:
-                            arr = getattr(b, "xyxy", None)
-                            if arr is None:
-                                continue
-                            x1, y1, x2, y2 = map(int, arr[0])
-                        person_boxes.append((x1, y1, x2, y2))
-                        total_people += 1
-            except Exception:
                 continue
 
-        grid_counts = defaultdict(int)
-        for (x1, y1, x2, y2) in person_boxes:
-            cx = (x1 + x2) / 2
-            cy = (y1 + y2) / 2
-            c = min(int(cx // cell_w), GRID_SIZE - 1)
-            r = min(int(cy // cell_h), GRID_SIZE - 1)
-            grid_counts[(r, c)] += 1
+            h, w = frame.shape[:2]
+            cell_w = w / GRID_SIZE
+            cell_h = h / GRID_SIZE
 
-        timestamp = time.time()
-        for (r, c), count in grid_counts.items():
-            crowd_history[(r, c)].append({"ts": timestamp, "count": count})
+            # ---------------- YOLO Detection ----------------
 
-        heatmap = []
-        alert_cells = []
-        for r in range(GRID_SIZE):
-            for c in range(GRID_SIZE):
-                count = grid_counts[(r, c)]
-                ratio = min(count / CELL_CAPACITY, 1.0)
-                heatmap.append({"r": r, "c": c, "count": int(count), "ratio": float(ratio)})
-                if ratio >= ALERT_THRESHOLD:
-                    alert_cells.append((r, c, ratio, count))
+            try:
+                results = model.predict(
+                    frame,
+                    imgsz=640,
+                    conf=0.35,
+                    classes=[0],
+                    verbose=False
+                )
 
-        now_ts = time.time()
-        fps_est = 1.0 / max(now_ts - prev_t, 1e-6)
+            except Exception as e:
+                print(f"[YOLO] predict error: {e}")
+                time.sleep(0.1)
+                continue
 
-        if (now_ts - last_save_time) >= SAVE_INTERVAL_SECONDS:
-            live_record = {
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "people": int(total_people),
-                "fps": round(fps_est, 1),
-                "alerts": [
-                    {"r": r, "c": c, "count": int(count), "ratio": float(round(ratio, 2))}
-                    for (r, c, ratio, count) in alert_cells
-                ]
-            }
-            with LIVE_LOCK:
-                LIVE_DATASET.append(live_record)
+            person_boxes = []
+            total_people = 0
 
-                # Auto-clear after 30 records
-                if len(LIVE_DATASET) > 30:
-                    LIVE_DATASET = []
-                    print("[LIVE_DATASET] Auto-cleared after 30 records")
-
-                # Safety: prevent unlimited growth
-                elif len(LIVE_DATASET) > 10000:
-                    LIVE_DATASET = LIVE_DATASET[-8000:]
+            for r in results:
 
                 try:
-                    with open(LIVE_DATASET_FILE, "w") as f:
-                        json.dump(LIVE_DATASET, f, indent=2)
+                    boxes = r.boxes
+
+                    if boxes is None:
+                        continue
+
+                    for b in boxes:
+
+                        try:
+                            cls_id = int(b.cls[0])
+                        except Exception:
+                            cls_id = 0
+
+                        if cls_id == 0:
+
+                            try:
+                                x1, y1, x2, y2 = map(
+                                    int, b.xyxy[0].tolist()
+                                )
+
+                            except Exception:
+                                arr = getattr(b, "xyxy", None)
+
+                                if arr is None:
+                                    continue
+
+                                x1, y1, x2, y2 = map(int, arr[0])
+
+                            person_boxes.append(
+                                (x1, y1, x2, y2)
+                            )
+
+                            total_people += 1
+
+                except Exception:
+                    continue
+
+            # ---------------- Grid Counting ----------------
+
+            grid_counts = defaultdict(int)
+
+            for (x1, y1, x2, y2) in person_boxes:
+
+                cx = (x1 + x2) / 2
+                cy = (y1 + y2) / 2
+
+                c = max(0, min(int(cx // cell_w), GRID_SIZE - 1))
+                r = max(0, min(int(cy // cell_h), GRID_SIZE - 1))
+
+                grid_counts[(r, c)] += 1
+
+            # ---------------- Crowd History ----------------
+
+            timestamp = time.time()
+
+            for (r, c), count in grid_counts.items():
+
+                crowd_history[(r, c)].append({
+                    "ts": timestamp,
+                    "count": count
+                })
+
+            # ---------------- Heatmap and Alerts ----------------
+
+            heatmap = []
+            alert_cells = []
+
+            for r in range(GRID_SIZE):
+
+                for c in range(GRID_SIZE):
+
+                    count = grid_counts[(r, c)]
+
+                    ratio = min(
+                        count / CELL_CAPACITY,
+                        1.0
+                    )
+
+                    heatmap.append({
+                        "r": r,
+                        "c": c,
+                        "count": int(count),
+                        "ratio": float(ratio)
+                    })
+
+                    if ratio >= ALERT_THRESHOLD:
+
+                        alert_cells.append(
+                            (r, c, ratio, count)
+                        )
+
+            # ---------------- FPS Calculation ----------------
+
+            now_ts = time.time()
+
+            fps_est = 1.0 / max(
+                now_ts - prev_t,
+                1e-6
+            )
+
+            # Stop before saving another record
+            if stop_flag:
+                break
+
+            # ---------------- Save Live Records ----------------
+
+            if (now_ts - last_save_time) >= SAVE_INTERVAL_SECONDS:
+
+                live_record = {
+                    "timestamp": datetime.now().strftime(
+                        "%Y-%m-%d %H:%M:%S"
+                    ),
+                    "people": int(total_people),
+                    "fps": round(fps_est, 1),
+                    "alerts": [
+                        {
+                            "r": r,
+                            "c": c,
+                            "count": int(count),
+                            "ratio": float(round(ratio, 2))
+                        }
+                        for (r, c, ratio, count) in alert_cells
+                    ]
+                }
+
+                # Save to JSON file
+                with LIVE_LOCK:
+
+                    LIVE_DATASET.append(live_record)
+
+                    # Keep latest 30 JSON records
+                    if len(LIVE_DATASET) > 30:
+
+                        LIVE_DATASET = LIVE_DATASET[-30:]
+
+                    try:
+
+                        with open(LIVE_DATASET_FILE, "w") as f:
+
+                            json.dump(
+                                LIVE_DATASET,
+                                f,
+                                indent=2
+                            )
+
+                    except Exception as e:
+
+                        print(f"[LIVE_DATASET] Error: {e}")
+
+                # Save to PostgreSQL / Supabase
+                try:
+
+                    print("[DATABASE] Inserting record...")
+
+                    save_live_record(
+                        live_record["people"],
+                        live_record["fps"],
+                        live_record["alerts"]
+                    )
+
+                    print("[DATABASE] Insert successful")
+
                 except Exception as e:
-                    print(f"[LIVE_DATASET] write error: {e}")
-            last_save_time = now_ts
-            print(f"[LIVE] {live_record['timestamp']} | people={live_record['people']} | alerts={len(live_record['alerts'])}")
 
-        annotated = frame.copy()
-        for i in range(1, GRID_SIZE):
-            x = int(i * cell_w); y = int(i * cell_h)
-            cv2.line(annotated, (x, 0), (x, h), (0, 255, 255), 1)
-            cv2.line(annotated, (0, y), (w, y), (0, 255, 255), 1)
+                    print(f"[DATABASE] Error: {e}")
 
-        for (x1, y1, x2, y2) in person_boxes:
-            cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 255, 0), 2)
+                last_save_time = now_ts
 
-        for (r, c, ratio, count) in alert_cells:
-            x1, y1 = int(c * cell_w), int(r * cell_h)
-            x2, y2 = int((c + 1) * cell_w), int((r + 1) * cell_h)
-            cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 0, 255), 2)
-            cv2.putText(annotated, f"{count}/{CELL_CAPACITY}", (x1+4, y1+18),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,0,255), 2, cv2.LINE_AA)
+                print(
+                    f"[LIVE] {live_record['timestamp']} | "
+                    f"people={live_record['people']} | "
+                    f"alerts={len(live_record['alerts'])}"
+                )
 
-        prev_t = now_ts
-        cv2.putText(annotated, f"FPS: {fps_est:.1f}  People: {total_people}", (10,24),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255,255,0),2,cv2.LINE_AA)
+            # ---------------- Frame Annotation ----------------
 
+            annotated = frame.copy()
+
+            # Draw grid lines
+            for i in range(1, GRID_SIZE):
+
+                x = int(i * cell_w)
+                y = int(i * cell_h)
+
+                cv2.line(
+                    annotated,
+                    (x, 0),
+                    (x, h),
+                    (0, 255, 255),
+                    1
+                )
+
+                cv2.line(
+                    annotated,
+                    (0, y),
+                    (w, y),
+                    (0, 255, 255),
+                    1
+                )
+
+            # Draw person bounding boxes
+            for (x1, y1, x2, y2) in person_boxes:
+
+                cv2.rectangle(
+                    annotated,
+                    (x1, y1),
+                    (x2, y2),
+                    (0, 255, 0),
+                    2
+                )
+
+            # Draw dangerous crowd zones
+            for (r, c, ratio, count) in alert_cells:
+
+                x1 = int(c * cell_w)
+                y1 = int(r * cell_h)
+
+                x2 = int((c + 1) * cell_w)
+                y2 = int((r + 1) * cell_h)
+
+                cv2.rectangle(
+                    annotated,
+                    (x1, y1),
+                    (x2, y2),
+                    (0, 0, 255),
+                    2
+                )
+
+                cv2.putText(
+                    annotated,
+                    f"{count}/{CELL_CAPACITY}",
+                    (x1 + 4, y1 + 18),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5,
+                    (0, 0, 255),
+                    2,
+                    cv2.LINE_AA
+                )
+
+            prev_t = now_ts
+
+            # Display FPS and people count
+            cv2.putText(
+                annotated,
+                f"FPS: {fps_est:.1f}  People: {total_people}",
+                (10, 24),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (255, 255, 0),
+                2,
+                cv2.LINE_AA
+            )
+
+            # ---------------- Shared State ----------------
+
+            with state_lock:
+
+                shared["frame"] = annotated
+                shared["heatmap"] = heatmap
+                shared["alert_cells"] = alert_cells
+                shared["fps"] = fps_est
+                shared["counts_total"] = total_people
+
+            # ---------------- MQTT Alerts ----------------
+
+            if alert_cells:
+
+                payload = {
+                    "ts": int(time.time()),
+                    "alert": "capacity_threshold_crossed",
+                    "cells": [
+                        {
+                            "r": r,
+                            "c": c,
+                            "ratio": round(ratio, 2),
+                            "count": count
+                        }
+                        for (r, c, ratio, count) in alert_cells
+                    ]
+                }
+
+                mqtt_publish(MQTT_TOPIC_ALERTS, payload)
+
+    except Exception as e:
+
+        print(f"[DETECTOR] Error: {e}")
+
+    finally:
+
+        # Release camera even if an error occurs
+        cap.release()
+
+        stop_flag = True
+
+        # Reset live dashboard
         with state_lock:
-            shared["frame"] = annotated
-            shared["heatmap"] = heatmap
-            shared["alert_cells"] = alert_cells
-            shared["fps"] = fps_est
-            shared["counts_total"] = total_people
 
-        if alert_cells:
-            payload = {
-                "ts": int(time.time()),
-                "alert": "capacity_threshold_crossed",
-                "cells": [{"r": r,"c": c,"ratio":round(ratio,2),"count":count} for (r,c,ratio,count) in alert_cells]
-            }
-            mqtt_publish(MQTT_TOPIC_ALERTS, payload)
+            shared["frame"] = None
+            shared["heatmap"] = []
+            shared["alert_cells"] = []
+            shared["fps"] = 0.0
+            shared["counts_total"] = 0
 
-    cap.release()
-    print("[DETECTOR] stopped")
+        print("[DETECTOR] stopped")
+
+
+# ------------------- Start Camera API -------------------
+
+@app.route("/api/start_camera", methods=["POST"])
+def start_camera():
+
+    global stop_flag, detector_thread
+
+    with camera_lock:
+
+        if detector_thread is not None and detector_thread.is_alive():
+
+            if stop_flag:
+                return jsonify({"status": "stopping"}), 409
+
+            return jsonify({
+                "status": "already_running"
+            })
+
+        stop_flag = False
+
+        detector_thread = threading.Thread(
+            target=detector_loop,
+            daemon=True
+        )
+
+        detector_thread.start()
+
+    print("[CAMERA] Start requested")
+
+    return jsonify({
+        "status": "starting"
+    })
+
+
+# ------------------- Stop Camera API -------------------
+
+@app.route("/api/stop_camera", methods=["POST"])
+def stop_camera():
+
+    global stop_flag, detector_thread
+
+    with camera_lock:
+
+        stop_flag = True
+
+        if detector_thread is not None:
+
+            detector_thread.join(timeout=15)
+
+            if detector_thread.is_alive():
+
+                return jsonify({
+                    "status": "stopping"
+                }), 202
+
+        detector_thread = None
+
+    print("[CAMERA] Stopped successfully")
+
+    return jsonify({
+        "status": "stopped"
+    })
 
 # ------------------- Flask Endpoints -------------------
 
@@ -510,7 +790,7 @@ def mjpeg_generator():
     - While is_recording and out_writer available, write frames to file.
     """
     global is_recording, out_writer, recording_filename
-    while True:
+    while not stop_flag:
         with state_lock:
             f = shared["frame"]
         if f is None:
@@ -919,18 +1199,33 @@ def api_video_summaries():
         out.append({"job_id": jid, "status": info.get("status"), "message": info.get("message"), "summary": info.get("summary")})
     return jsonify({"jobs": out})
 # ------------------- Entrypoint -------------------
+# ------------------- Entrypoint -------------------
+
 if __name__ == "__main__":
-    t = threading.Thread(target=detector_loop, daemon=True)
-    t.start()
+
     try:
+
         print("[MAIN] Starting Flask app")
-        app.run(host="0.0.0.0", port=int(os.getenv("PORT",5000)), debug=False, threaded=True)
+
+        app.run(
+            host="0.0.0.0",
+            port=int(os.getenv("PORT", 5000)),
+            debug=False,
+            threaded=True
+        )
+
     finally:
+
         stop_flag = True
-        # ensure recording writer closed
+
+        if detector_thread is not None:
+
+            detector_thread.join(timeout=15)
+
         if out_writer:
+
             try:
                 out_writer.release()
+
             except Exception:
                 pass
-        t.join(timeout=2)

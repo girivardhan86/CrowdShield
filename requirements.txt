@@ -1,6 +1,9 @@
 Flask
 Flask-Cors
 ultralytics
-opencv-python
+opencv-python-headless
 numpy
 paho-mqtt
+psycopg2-binary
+python-dotenv
+gunicorn

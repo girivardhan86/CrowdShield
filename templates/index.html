@@ -1,75 +1,358 @@
 <!doctype html>
 <html>
 <head>
-  <meta charset="utf-8"/>
-  <title>🛡️ CrowdShield – Nashik</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
+    <title>🛡️ CrowdShield – Nashik</title>
+
+    <link rel="stylesheet"
+          href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
 </head>
+
 <body>
-  <header><h1>🛡️ CrowdShield – Nashik Safety Dashboard</h1></header>
 
-  <div class="live-feed card">
+<header>
+    <h1>🛡️ CrowdShield – Nashik Safety Dashboard</h1>
+</header>
+
+<!-- ================= Live Camera ================= -->
+
+<div class="live-feed card">
+
     <h3>📺 Live Feed</h3>
-    <img src="/video"/>
+
+    <p id="cameraStatus">🔴 Camera OFF</p>
+
+    <img id="liveVideo"
+         alt="Live Camera Feed"
+         style="display:none; width:100%;">
+
     <div class="button-row">
-      <button id="startRecording">▶️ Start Recording</button>
-      <button id="stopRecording">⏹️ Stop Recording</button>
-      <button id="openRecordings">📁 Recordings</button>
-    </div>
-  </div>
 
-  <div class="grid">
-    <div class="card"><h3>🔥 Heatmap</h3><div id="heat">Loading...</div></div>
-    <div class="card"><h3>🗺️ Live Map with Gates & Routes</h3>
-      <div id="map"></div>
-      <div class="button-row">
-        <button id="recommendRoute" class="warn">Suggest Best Gate</button>
-      </div>
+        <button id="startCamera">
+            ▶️ Start Camera
+        </button>
+
+        <button id="stopCamera" class="danger" disabled>
+            ⏹️ Stop Camera
+        </button>
+
     </div>
-    <div class="card"><h3>🚨 Alerts</h3><pre id="alerts">loading…</pre></div>
-    <div class="card"><h3>⚠️ Emergencies</h3><pre id="emerg">loading…</pre>
-      <h4>Trigger Emergency</h4>
-      <button class="danger" id="emergencyPolice">🚓 Police (100)</button>
-      <button class="warn" id="emergencyAmbulance">🚑 Ambulance (108)</button>
-      <button class="fire" id="emergencyFireengine">🚒 Fire Engine</button>
-    </div>
+
+</div>
+
+<!-- ================= Dashboard ================= -->
+
+<div class="grid">
+
+    <!-- Heatmap -->
 
     <div class="card">
-      <h3>📸 Upload Image for People Count</h3>
-      <form id="uploadForm" enctype="multipart/form-data" method="post" action="/upload_image">
-        <label for="fileInput" class="custom-file">📂 Choose Image</label>
-        <input id="fileInput" type="file" name="image" accept="image/*" required>
-        <button type="submit">Upload & Count</button>
-      </form>
-      <div id="uploadResult"></div>
+
+        <h3>🔥 Heatmap</h3>
+
+        <div id="heat">Loading...</div>
+
     </div>
 
-    <div class="card"><h3>📂 Dataset Records</h3><pre id="dataset">Loading...</pre></div>
+    <!-- Live Map -->
 
     <div class="card">
-    <h3>📊 Live Records</h3>
-    <div>
-        <button id="startLive">▶️ Start</button>
-        <button id="stopLive">⏹️ Stop</button>
-        <button id="clearLive">🗑️ Clear</button>
+
+        <h3>🗺️ Live Map with Gates & Routes</h3>
+
+        <div id="map"></div>
+
+        <div class="button-row">
+
+            <button id="recommendRoute" class="warn">
+                Suggest Best Gate
+            </button>
+
+        </div>
+
     </div>
-    <table id="liveTable">
-        <thead><tr><th>Time</th><th>People</th><th>FPS</th><th>Alerts</th></tr></thead>
-        <tbody></tbody>
-    </table>
+
+    <!-- Alerts -->
+
+    <div class="card">
+
+        <h3>🚨 Alerts</h3>
+
+        <pre id="alerts">Loading...</pre>
+
     </div>
-  </div>
+
+    <!-- Emergency Controls -->
+
+    <div class="card">
+
+        <h3>⚠️ Emergencies</h3>
+
+        <pre id="emerg">Loading...</pre>
+
+        <h4>Trigger Emergency (Simulation)</h4>
+
+        <button class="danger" id="emergencyPolice">
+            🚓 Police (100)
+        </button>
+
+        <button class="warn" id="emergencyAmbulance">
+            🚑 Ambulance (108)
+        </button>
+
+        <button class="fire" id="emergencyFireengine">
+            🚒 Fire Engine
+        </button>
+
+    </div>
+
+    <!-- Image Upload -->
+
+    <div class="card">
+
+        <h3>📸 Upload Image for People Count</h3>
+
+        <form id="uploadForm"
+              enctype="multipart/form-data"
+              method="post"
+              action="/upload_image">
+
+            <label for="fileInput" class="custom-file">
+                📂 Choose Image
+            </label>
+
+            <input id="fileInput"
+                   type="file"
+                   name="image"
+                   accept="image/*"
+                   required>
+
+            <button type="submit">
+                Upload & Count
+            </button>
+
+        </form>
+
+        <div id="uploadResult"></div>
+
+    </div>
+
+    <!-- Dataset Records -->
+
+    <div class="card">
+
+        <h3>📂 Dataset Records</h3>
+
+        <pre id="dataset">Loading...</pre>
+
+    </div>
+
+    <!-- Live Records -->
+
+    <div class="card">
+
+        <h3>📊 Live Records</h3>
+
+        <div class="button-row">
+
+            <button id="startLive">
+                ▶️ Start
+            </button>
+
+            <button id="stopLive">
+                ⏹️ Stop
+            </button>
+
+            <button id="clearLive">
+                🗑️ Clear
+            </button>
+
+        </div>
+
+        <table id="liveTable">
+
+            <thead>
+
+                <tr>
+                    <th>Time</th>
+                    <th>People</th>
+                    <th>FPS</th>
+                    <th>Alerts</th>
+                </tr>
+
+            </thead>
+
+            <tbody></tbody>
+
+        </table>
+
+    </div>
+
+</div>
+
+<!-- ================= Flask Variables ================= -->
 
 <script>
-const G = {{ g|tojson }};
-const MAX_CROWD = {{ cell_capacity|tojson }};
-const BASE_LAT = {{ lat|tojson }};
-const BASE_LON = {{ lon|tojson }};
-const CELL_DEG = {{ cell_deg|tojson }};
+
+    const G = {{ g|tojson }};
+    const MAX_CROWD = {{ cell_capacity|tojson }};
+    const BASE_LAT = {{ lat|tojson }};
+    const BASE_LON = {{ lon|tojson }};
+    const CELL_DEG = {{ cell_deg|tojson }};
+
 </script>
+
+<!-- Existing JavaScript -->
+
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+
+<!-- ================= Camera Controls ================= -->
+
+<script>
+
+(() => {
+
+    const startBtn = document.getElementById("startCamera");
+    const stopBtn = document.getElementById("stopCamera");
+
+    const liveVideo = document.getElementById("liveVideo");
+    const status = document.getElementById("cameraStatus");
+
+    // ---------------- Start Camera ----------------
+
+    startBtn.addEventListener("click", async () => {
+
+        startBtn.disabled = true;
+
+        status.innerText = "🟡 Camera starting...";
+
+        try {
+
+            const response = await fetch("/api/start_camera", {
+                method: "POST"
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.status);
+            }
+
+            if (
+                data.status === "starting" ||
+                data.status === "already_running"
+            ) {
+
+                stopBtn.disabled = false;
+
+                status.innerText = "🟡 Camera starting...";
+
+                liveVideo.src = "/video?t=" + Date.now();
+
+                liveVideo.style.display = "block";
+
+            } else {
+
+                throw new Error("Camera start failed");
+
+            }
+
+        } catch (error) {
+
+            console.error(error);
+
+            status.innerText = "❌ Camera start failed";
+
+            startBtn.disabled = false;
+
+        }
+
+    });
+
+    // ---------------- Camera Status ----------------
+
+    liveVideo.addEventListener("load", () => {
+
+        if (!stopBtn.disabled) {
+
+            status.innerText = "🟢 Camera ON";
+
+        }
+
+    });
+
+    liveVideo.addEventListener("error", () => {
+
+        if (!stopBtn.disabled) {
+
+            status.innerText = "❌ Camera feed unavailable";
+
+        }
+
+    });
+
+    // ---------------- Stop Camera ----------------
+
+    stopBtn.addEventListener("click", async () => {
+
+        stopBtn.disabled = true;
+
+        status.innerText = "🟡 Camera stopping...";
+
+        try {
+
+            const response = await fetch("/api/stop_camera", {
+                method: "POST"
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.status);
+            }
+
+            if (data.status === "stopped") {
+
+                liveVideo.removeAttribute("src");
+
+                liveVideo.style.display = "none";
+
+                status.innerText = "🔴 Camera OFF";
+
+                startBtn.disabled = false;
+
+                stopBtn.disabled = true;
+
+            } else if (data.status === "stopping") {
+
+                status.innerText = "🟡 Still stopping. Click Stop again.";
+
+                stopBtn.disabled = false;
+
+            }
+
+        } catch (error) {
+
+            console.error(error);
+
+            status.innerText = "❌ Camera stop failed";
+
+            stopBtn.disabled = false;
+
+        }
+
+    });
+
+})();
+
+</script>
+
 </body>
 </html>
