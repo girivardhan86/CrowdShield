@@ -1,8 +1,11 @@
 <!doctype html>
 <html>
 <head>
+
     <meta charset="utf-8"/>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
 
     <title>🛡️ CrowdShield – Nashik</title>
 
@@ -13,21 +16,26 @@
           href="{{ url_for('static', filename='css/style.css') }}">
 
     <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
 </head>
 
 <body>
 
 <header>
+
     <h1>🛡️ CrowdShield – Nashik Safety Dashboard</h1>
+
 </header>
 
 <!-- ================= Live Camera ================= -->
 
-<<div class="live-feed card">
+<div class="live-feed card">
 
     <h3>📺 Live Feed</h3>
 
     <p id="cameraStatus">🔴 Camera OFF</p>
+
+    <!-- Actual Browser Camera -->
 
     <video id="browserCamera"
            autoplay
@@ -36,13 +44,22 @@
            style="display:none; width:100%;">
     </video>
 
+    <!-- YOLO Detection Output -->
+
     <img id="liveVideo"
          alt="YOLO Detection Feed"
          style="display:none; width:100%;">
 
+    <!-- Frame Capture Canvas -->
+
     <canvas id="cameraCanvas" hidden></canvas>
 
-    <p>People Count: <span id="peopleCount">0</span></p>
+    <p>
+        People Count:
+        <span id="peopleCount">0</span>
+    </p>
+
+    <!-- Camera Controls -->
 
     <div class="button-row">
 
@@ -50,7 +67,9 @@
             ▶️ Start Camera
         </button>
 
-        <button id="stopCamera" class="danger" disabled>
+        <button id="stopCamera"
+                class="danger"
+                disabled>
             ⏹️ Stop Camera
         </button>
 
@@ -58,11 +77,12 @@
 
 </div>
 
+
 <!-- ================= Dashboard ================= -->
 
 <div class="grid">
 
-    <!-- Heatmap -->
+    <!-- ================= Heatmap ================= -->
 
     <div class="card">
 
@@ -72,7 +92,8 @@
 
     </div>
 
-    <!-- Live Map -->
+
+    <!-- ================= Live Map ================= -->
 
     <div class="card">
 
@@ -90,7 +111,8 @@
 
     </div>
 
-    <!-- Alerts -->
+
+    <!-- ================= Alerts ================= -->
 
     <div class="card">
 
@@ -100,7 +122,8 @@
 
     </div>
 
-    <!-- Emergency Controls -->
+
+    <!-- ================= Emergency Controls ================= -->
 
     <div class="card">
 
@@ -110,21 +133,25 @@
 
         <h4>Trigger Emergency (Simulation)</h4>
 
-        <button class="danger" id="emergencyPolice">
+        <button class="danger"
+                id="emergencyPolice">
             🚓 Police (100)
         </button>
 
-        <button class="warn" id="emergencyAmbulance">
+        <button class="warn"
+                id="emergencyAmbulance">
             🚑 Ambulance (108)
         </button>
 
-        <button class="fire" id="emergencyFireengine">
+        <button class="fire"
+                id="emergencyFireengine">
             🚒 Fire Engine
         </button>
 
     </div>
 
-    <!-- Image Upload -->
+
+    <!-- ================= Image Upload ================= -->
 
     <div class="card">
 
@@ -135,8 +162,11 @@
               method="post"
               action="/upload_image">
 
-            <label for="fileInput" class="custom-file">
+            <label for="fileInput"
+                   class="custom-file">
+
                 📂 Choose Image
+
             </label>
 
             <input id="fileInput"
@@ -146,7 +176,9 @@
                    required>
 
             <button type="submit">
+
                 Upload & Count
+
             </button>
 
         </form>
@@ -155,7 +187,8 @@
 
     </div>
 
-    <!-- Dataset Records -->
+
+    <!-- ================= Dataset Records ================= -->
 
     <div class="card">
 
@@ -165,7 +198,8 @@
 
     </div>
 
-    <!-- Live Records -->
+
+    <!-- ================= Live Records ================= -->
 
     <div class="card">
 
@@ -174,15 +208,21 @@
         <div class="button-row">
 
             <button id="startLive">
+
                 ▶️ Start
+
             </button>
 
             <button id="stopLive">
+
                 ⏹️ Stop
+
             </button>
 
             <button id="clearLive">
+
                 🗑️ Clear
+
             </button>
 
         </div>
@@ -192,10 +232,15 @@
             <thead>
 
                 <tr>
+
                     <th>Time</th>
+
                     <th>People</th>
+
                     <th>FPS</th>
+
                     <th>Alerts</th>
+
                 </tr>
 
             </thead>
@@ -208,285 +253,28 @@
 
 </div>
 
+
 <!-- ================= Flask Variables ================= -->
 
 <script>
 
-    const G = {{ g|tojson }};
-    const MAX_CROWD = {{ cell_capacity|tojson }};
-    const BASE_LAT = {{ lat|tojson }};
-    const BASE_LON = {{ lon|tojson }};
-    const CELL_DEG = {{ cell_deg|tojson }};
+    const G = {{ g | tojson }};
+
+    const MAX_CROWD = {{ cell_capacity | tojson }};
+
+    const BASE_LAT = {{ lat | tojson }};
+
+    const BASE_LON = {{ lon | tojson }};
+
+    const CELL_DEG = {{ cell_deg | tojson }};
 
 </script>
 
-<!-- Existing JavaScript -->
+
+<!-- ================= Main JavaScript ================= -->
 
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 
-<!-- ================= Camera Controls ================= -->
-
-<script>
-
-(() => {
-
-    const startBtn = document.getElementById("startCamera");
-    const stopBtn = document.getElementById("stopCamera");
-    const liveVideo = document.getElementById("liveVideo");
-    const status = document.getElementById("cameraStatus");
-
-    let cameraActive = false;
-    let feedTimer = null;
-
-    // ================= Start Camera =================
-
-    startBtn.addEventListener("click", async () => {
-
-        startBtn.disabled = true;
-
-        status.innerText = "🟡 Camera starting...";
-
-        try {
-
-            const response = await fetch("/api/start_camera", {
-                method: "POST"
-            });
-
-            const data = await response.json();
-
-            console.log("Start camera response:", data);
-
-            if (
-                response.ok &&
-                (
-                    data.status === "starting" ||
-                    data.status === "already_running" ||
-                    data.status === "started" ||
-                    data.status === "running"
-                )
-            ) {
-
-                cameraActive = true;
-
-                stopBtn.disabled = false;
-
-                status.innerText = "🟡 Initializing camera...";
-
-                // Allow camera initialization time
-
-                feedTimer = setTimeout(() => {
-
-                    if (cameraActive) {
-
-                        liveVideo.style.display = "block";
-
-                        liveVideo.src = "/video?t=" + Date.now();
-
-                    }
-
-                }, 2000);
-
-            } else {
-
-                throw new Error(
-                    data.status || "HTTP " + response.status
-                );
-
-            }
-
-        } catch (error) {
-
-            console.error("Camera start error:", error);
-
-            status.innerText = "❌ Camera start failed: " +
-                               error.message;
-
-            startBtn.disabled = false;
-
-        }
-
-    });
-
-    // ================= Camera Feed =================
-
-    liveVideo.addEventListener("load", () => {
-
-        if (cameraActive) {
-
-            status.innerText = "🟢 Camera ON";
-
-        }
-
-    });
-
-    liveVideo.addEventListener("error", () => {
-
-        if (cameraActive) {
-
-            status.innerText = "🟡 Connecting camera feed...";
-
-            clearTimeout(feedTimer);
-
-            // Retry if the camera is not ready
-
-            feedTimer = setTimeout(() => {
-
-                if (cameraActive) {
-
-                    liveVideo.src = "/video?t=" + Date.now();
-
-                }
-
-            }, 2000);
-
-        }
-
-    });
-
-    // ================= Stop Camera =================
-
-    stopBtn.addEventListener("click", async () => {
-
-        stopBtn.disabled = true;
-
-        status.innerText = "🟡 Camera stopping...";
-
-        cameraActive = false;
-
-        clearTimeout(feedTimer);
-
-        liveVideo.removeAttribute("src");
-
-        liveVideo.style.display = "none";
-
-        try {
-
-            const response = await fetch("/api/stop_camera", {
-                method: "POST"
-            });
-
-            const data = await response.json();
-
-            console.log("Stop camera response:", data);
-
-            if (data.status === "stopping") {
-
-                status.innerText = "🟡 Still stopping. Click Stop again.";
-
-                stopBtn.disabled = false;
-
-            } else if (
-                response.ok &&
-                data.status === "stopped"
-            ) {
-
-                status.innerText = "🔴 Camera OFF";
-
-                startBtn.disabled = false;
-
-                stopBtn.disabled = true;
-
-            } else {
-
-                throw new Error(
-                    data.status || "HTTP " + response.status
-                );
-
-            }
-
-        } catch (error) {
-
-            console.error("Camera stop error:", error);
-
-            status.innerText = "❌ Camera stop failed: " +
-                               error.message;
-
-            stopBtn.disabled = false;
-
-        }
-
-    });
-
-})();
-
-</script>
-    // ---------------- Camera Status ----------------
-
-    liveVideo.addEventListener("load", () => {
-
-        if (!stopBtn.disabled) {
-
-            status.innerText = "🟢 Camera ON";
-
-        }
-
-    });
-
-    liveVideo.addEventListener("error", () => {
-
-        if (!stopBtn.disabled) {
-
-            status.innerText = "❌ Camera feed unavailable";
-
-        }
-
-    });
-
-    // ---------------- Stop Camera ----------------
-
-    stopBtn.addEventListener("click", async () => {
-
-        stopBtn.disabled = true;
-
-        status.innerText = "🟡 Camera stopping...";
-
-        try {
-
-            const response = await fetch("/api/stop_camera", {
-                method: "POST"
-            });
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data.status);
-            }
-
-            if (data.status === "stopped") {
-
-                liveVideo.removeAttribute("src");
-
-                liveVideo.style.display = "none";
-
-                status.innerText = "🔴 Camera OFF";
-
-                startBtn.disabled = false;
-
-                stopBtn.disabled = true;
-
-            } else if (data.status === "stopping") {
-
-                status.innerText = "🟡 Still stopping. Click Stop again.";
-
-                stopBtn.disabled = false;
-
-            }
-
-        } catch (error) {
-
-            console.error(error);
-
-            status.innerText = "❌ Camera stop failed";
-
-            stopBtn.disabled = false;
-
-        }
-
-    });
-
-})();
-
-</script>
-
 </body>
+
 </html>
