@@ -3,7 +3,6 @@
     const hue = (1 - pct / 100) * 240;
     return `hsl(${hue}, 100%, 50%)`;
   }
-
   // Create map with better zoom options; explicit min/max zoom and enabled zoom controls
   let map = L.map('map', {
     center: [BASE_LAT, BASE_LON],
@@ -218,18 +217,251 @@ async function clearLive(){
 }
 
 // Dashboard controls
- document.getElementById('startRecording').addEventListener('click', () => fetch('/start_recording', {method:'POST'}).then(() => alert('Recording Started')));
- document.getElementById('stopRecording').addEventListener('click', () => fetch('/stop_recording', {method:'POST'}).then(() => alert('Recording Stopped')));
- document.getElementById('openRecordings').addEventListener('click', () => window.open('/recordings_list', '_blank'));
- document.getElementById('recommendRoute').addEventListener('click', recomputeRoute);
- document.getElementById('emergencyPolice').addEventListener('click', () => triggerEmergency('police'));
- document.getElementById('emergencyAmbulance').addEventListener('click', () => triggerEmergency('ambulance'));
- document.getElementById('emergencyFireengine').addEventListener('click', () => triggerEmergency('fireengine'));
- document.getElementById('startLive').addEventListener('click', startLive);
- document.getElementById('stopLive').addEventListener('click', stopLive);
- document.getElementById('clearLive').addEventListener('click', clearLive);
+ // Dashboard controls
+
+document.getElementById('recommendRoute')
+    ?.addEventListener('click', recomputeRoute);
+
+document.getElementById('emergencyPolice')
+    ?.addEventListener('click', () => triggerEmergency('police'));
+
+document.getElementById('emergencyAmbulance')
+    ?.addEventListener('click', () => triggerEmergency('ambulance'));
+
+document.getElementById('emergencyFireengine')
+    ?.addEventListener('click', () => triggerEmergency('fireengine'));
+
+document.getElementById('startLive')
+    ?.addEventListener('click', startLive);
+
+document.getElementById('stopLive')
+    ?.addEventListener('click', stopLive);
+
+document.getElementById('clearLive')
+    ?.addEventListener('click', clearLive);
+
+window.onload = () => {
+    startLive();
+};
 
 // Optional: auto-start when page loads
 window.onload = () => {
   startLive();
 };
+// ---------------- Browser Camera ----------------
+
+let browserStream = null;
+let browserRunning = false;
+let browserSession = 0;
+
+const cameraVideo = document.getElementById("browserCamera");
+const detectionImage = document.getElementById("liveVideo");
+const cameraCanvas = document.getElementById("cameraCanvas");
+
+const cameraStatus = document.getElementById("cameraStatus");
+
+const startButton = document.getElementById("startCamera");
+const stopButton = document.getElementById("stopCamera");
+
+
+// Start actual laptop or mobile camera
+async function startBrowserCamera() {
+
+    if (browserRunning) return;
+
+    browserRunning = true;
+
+    const session = ++browserSession;
+
+    startButton.disabled = true;
+    stopButton.disabled = false;
+
+    cameraStatus.textContent = "🟡 Camera starting...";
+
+    try {
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+
+            video: {
+                width: { ideal: 320 },
+                height: { ideal: 240 },
+                facingMode: "user"
+            },
+
+            audio: false
+        });
+
+        if (session !== browserSession) {
+            stream.getTracks().forEach(t => t.stop());
+            return;
+        }
+
+        browserStream = stream;
+
+        cameraVideo.srcObject = browserStream;
+
+        cameraVideo.style.display = "block";
+
+        await cameraVideo.play();
+
+        if (session !== browserSession) return;
+
+        cameraStatus.textContent = "🟢 Camera ON";
+
+        sendBrowserFrame(session);
+
+    } catch (error) {
+
+        if (session !== browserSession) return;
+
+        stopBrowserCamera();
+
+        cameraStatus.textContent =
+            "❌ Camera error: " + error.message;
+    }
+}
+
+
+// Send camera frames to Flask
+async function sendBrowserFrame(session) {
+
+    if (!browserRunning || session !== browserSession) return;
+
+    try {
+
+        if (cameraVideo.readyState >= 2) {
+
+            cameraCanvas.width = 320;
+            cameraCanvas.height = 240;
+
+            const ctx = cameraCanvas.getContext("2d");
+
+            ctx.drawImage(
+                cameraVideo,
+                0, 0, 320, 240
+            );
+
+            const blob = await new Promise(resolve =>
+
+                cameraCanvas.toBlob(
+                    resolve,
+                    "image/jpeg",
+                    0.6
+                )
+
+            );
+
+            if (!blob || session !== browserSession) return;
+
+            const formData = new FormData();
+
+            formData.append(
+                "frame",
+                blob,
+                "camera.jpg"
+            );
+
+            const response = await fetch(
+                "/api/detect_frame",
+                {
+                    method: "POST",
+                    body: formData
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error("Detection failed: " + response.status);
+            }
+
+            const data = await response.json();
+
+            if (session !== browserSession) return;
+
+            detectionImage.src =
+                "data:image/jpeg;base64," + data.image;
+
+            detectionImage.style.display = "block";
+
+            cameraVideo.style.display = "none";
+
+            document.getElementById("peopleCount")
+                .textContent = data.people;
+
+            cameraStatus.textContent =
+                "🟢 Camera ON | People: " + data.people;
+
+        }
+
+    } catch (error) {
+
+        if (session === browserSession) {
+
+            cameraStatus.textContent =
+                "🟡 Camera ON | " + error.message;
+
+            cameraVideo.style.display = "block";
+            detectionImage.style.display = "none";
+
+            console.error(error);
+        }
+
+    } finally {
+
+        if (browserRunning && session === browserSession) {
+
+            setTimeout(
+                () => sendBrowserFrame(session),
+                3000
+            );
+        }
+    }
+}
+
+
+// Stop actual camera
+function stopBrowserCamera() {
+
+    browserRunning = false;
+
+    browserSession++;
+
+    if (browserStream) {
+
+        browserStream.getTracks().forEach(
+            track => track.stop()
+        );
+
+        browserStream = null;
+    }
+
+    cameraVideo.srcObject = null;
+
+    cameraVideo.style.display = "none";
+
+    detectionImage.removeAttribute("src");
+
+    detectionImage.style.display = "none";
+
+    cameraStatus.textContent = "🔴 Camera OFF";
+
+    document.getElementById("peopleCount")
+        .textContent = "0";
+
+    startButton.disabled = false;
+
+    stopButton.disabled = true;
+}
+startButton.addEventListener(
+    "click",
+    startBrowserCamera
+);
+
+stopButton.addEventListener(
+    "click",
+    stopBrowserCamera
+);
+
+window.addEventListener(
+    "pagehide",
+    stopBrowserCamera
+);
