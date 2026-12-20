@@ -23,15 +23,26 @@
 
 <!-- ================= Live Camera ================= -->
 
-<div class="live-feed card">
+<<div class="live-feed card">
 
     <h3>📺 Live Feed</h3>
 
     <p id="cameraStatus">🔴 Camera OFF</p>
 
+    <video id="browserCamera"
+           autoplay
+           playsinline
+           muted
+           style="display:none; width:100%;">
+    </video>
+
     <img id="liveVideo"
-         alt="Live Camera Feed"
+         alt="YOLO Detection Feed"
          style="display:none; width:100%;">
+
+    <canvas id="cameraCanvas" hidden></canvas>
+
+    <p>People Count: <span id="peopleCount">0</span></p>
 
     <div class="button-row">
 
@@ -221,11 +232,13 @@
 
     const startBtn = document.getElementById("startCamera");
     const stopBtn = document.getElementById("stopCamera");
-
     const liveVideo = document.getElementById("liveVideo");
     const status = document.getElementById("cameraStatus");
 
-    // ---------------- Start Camera ----------------
+    let cameraActive = false;
+    let feedTimer = null;
+
+    // ================= Start Camera =================
 
     startBtn.addEventListener("click", async () => {
 
@@ -241,34 +254,52 @@
 
             const data = await response.json();
 
-            if (!response.ok) {
-                throw new Error(data.status);
-            }
+            console.log("Start camera response:", data);
 
             if (
-                data.status === "starting" ||
-                data.status === "already_running"
+                response.ok &&
+                (
+                    data.status === "starting" ||
+                    data.status === "already_running" ||
+                    data.status === "started" ||
+                    data.status === "running"
+                )
             ) {
+
+                cameraActive = true;
 
                 stopBtn.disabled = false;
 
-                status.innerText = "🟡 Camera starting...";
+                status.innerText = "🟡 Initializing camera...";
 
-                liveVideo.src = "/video?t=" + Date.now();
+                // Allow camera initialization time
 
-                liveVideo.style.display = "block";
+                feedTimer = setTimeout(() => {
+
+                    if (cameraActive) {
+
+                        liveVideo.style.display = "block";
+
+                        liveVideo.src = "/video?t=" + Date.now();
+
+                    }
+
+                }, 2000);
 
             } else {
 
-                throw new Error("Camera start failed");
+                throw new Error(
+                    data.status || "HTTP " + response.status
+                );
 
             }
 
         } catch (error) {
 
-            console.error(error);
+            console.error("Camera start error:", error);
 
-            status.innerText = "❌ Camera start failed";
+            status.innerText = "❌ Camera start failed: " +
+                               error.message;
 
             startBtn.disabled = false;
 
@@ -276,6 +307,109 @@
 
     });
 
+    // ================= Camera Feed =================
+
+    liveVideo.addEventListener("load", () => {
+
+        if (cameraActive) {
+
+            status.innerText = "🟢 Camera ON";
+
+        }
+
+    });
+
+    liveVideo.addEventListener("error", () => {
+
+        if (cameraActive) {
+
+            status.innerText = "🟡 Connecting camera feed...";
+
+            clearTimeout(feedTimer);
+
+            // Retry if the camera is not ready
+
+            feedTimer = setTimeout(() => {
+
+                if (cameraActive) {
+
+                    liveVideo.src = "/video?t=" + Date.now();
+
+                }
+
+            }, 2000);
+
+        }
+
+    });
+
+    // ================= Stop Camera =================
+
+    stopBtn.addEventListener("click", async () => {
+
+        stopBtn.disabled = true;
+
+        status.innerText = "🟡 Camera stopping...";
+
+        cameraActive = false;
+
+        clearTimeout(feedTimer);
+
+        liveVideo.removeAttribute("src");
+
+        liveVideo.style.display = "none";
+
+        try {
+
+            const response = await fetch("/api/stop_camera", {
+                method: "POST"
+            });
+
+            const data = await response.json();
+
+            console.log("Stop camera response:", data);
+
+            if (data.status === "stopping") {
+
+                status.innerText = "🟡 Still stopping. Click Stop again.";
+
+                stopBtn.disabled = false;
+
+            } else if (
+                response.ok &&
+                data.status === "stopped"
+            ) {
+
+                status.innerText = "🔴 Camera OFF";
+
+                startBtn.disabled = false;
+
+                stopBtn.disabled = true;
+
+            } else {
+
+                throw new Error(
+                    data.status || "HTTP " + response.status
+                );
+
+            }
+
+        } catch (error) {
+
+            console.error("Camera stop error:", error);
+
+            status.innerText = "❌ Camera stop failed: " +
+                               error.message;
+
+            stopBtn.disabled = false;
+
+        }
+
+    });
+
+})();
+
+</script>
     // ---------------- Camera Status ----------------
 
     liveVideo.addEventListener("load", () => {
