@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 import json
 from datetime import datetime
 from heapq import heappush, heappop
+import traceback
 from database import save_live_record
 import cv2
 from flask import Flask, Response, jsonify, render_template, request, send_from_directory
@@ -15,6 +16,20 @@ from pathlib import Path
 from threading import Thread
 from werkzeug.utils import secure_filename
 from database import save_live_record
+import base64
+import traceback
+import cv2
+import numpy as np
+import threading
+import time
+import json
+import os
+
+from collections import defaultdict
+from datetime import datetime
+from ultralytics import YOLO
+from database import save_live_record
+from flask import request, jsonify
 # Optional MQTT (set MQTT_BROKER env to enable)
 try:
     import paho.mqtt.client as mqtt
@@ -354,7 +369,7 @@ def detector_loop():
     global stop_flag, LIVE_DATASET
 
     src = int(VIDEO_SOURCE) if str(VIDEO_SOURCE).isdigit() else VIDEO_SOURCE
-    cap = cv2.VideoCapture(src)
+    cap = cv2.VideoCapture(0)
 
     try:
         if not cap.isOpened():
@@ -717,32 +732,9 @@ def detector_loop():
 @app.route("/api/start_camera", methods=["POST"])
 def start_camera():
 
-    global stop_flag, detector_thread
-
-    with camera_lock:
-
-        if detector_thread is not None and detector_thread.is_alive():
-
-            if stop_flag:
-                return jsonify({"status": "stopping"}), 409
-
-            return jsonify({
-                "status": "already_running"
-            })
-
-        stop_flag = False
-
-        detector_thread = threading.Thread(
-            target=detector_loop,
-            daemon=True
-        )
-
-        detector_thread.start()
-
-    print("[CAMERA] Start requested")
-
     return jsonify({
-        "status": "starting"
+        "status": "browser_camera",
+        "message": "Camera is controlled by the browser"
     })
 
 
@@ -1198,7 +1190,264 @@ def api_video_summaries():
     for jid, info in list(PROCESS_JOBS.items())[::-1]:
         out.append({"job_id": jid, "status": info.get("status"), "message": info.get("message"), "summary": info.get("summary")})
     return jsonify({"jobs": out})
-# ------------------- Entrypoint -------------------
+browser_model = None
+browser_model_lock = threading.Lock()
+
+# ---------------- Browser Camera Detection ----------------
+
+browser_model = None
+browser_lock = threading.Lock()
+browser_last_save = 0.0
+
+
+@app.route("/api/detect_frame", methods=["POST"])
+def detect_frame():
+
+    global browser_model, browser_last_save, LIVE_DATASET
+
+    file = request.files.get("frame")
+
+    if file is None:
+        return jsonify({"error": "No frame received"}), 400
+
+    raw = file.read(500001)
+
+    if len(raw) > 500000:
+        return jsonify({"error": "Frame too large"}), 413
+
+    frame = cv2.imdecode(
+        np.frombuffer(raw, np.uint8),
+        cv2.IMREAD_COLOR
+    )
+
+    if frame is None:
+        return jsonify({"error": "Invalid frame"}), 400
+
+    if frame.shape[0] > 720 or frame.shape[1] > 1280:
+        return jsonify({"error": "Invalid resolution"}), 400
+
+    if not browser_lock.acquire(blocking=False):
+        return jsonify({"error": "Detector busy"}), 429
+
+    try:
+
+        start_time = time.time()
+
+        # Load model only once
+        if browser_model is None:
+            browser_model = YOLO(MODEL_PATH)
+
+        results = browser_model.predict(
+            frame,
+            imgsz=320,
+            conf=0.35,
+            classes=[0],
+            device="cpu",
+            verbose=False
+        )
+
+        h, w = frame.shape[:2]
+
+        cell_w = w / GRID_SIZE
+        cell_h = h / GRID_SIZE
+
+        grid_counts = defaultdict(int)
+
+        total_people = 0
+
+        # Detect people and draw bounding boxes
+        for result in results:
+
+            for box in result.boxes:
+
+                x1, y1, x2, y2 = map(
+                    int, box.xyxy[0].tolist()
+                )
+
+                total_people += 1
+
+                cx = (x1 + x2) / 2
+                cy = (y1 + y2) / 2
+
+                c = max(
+                    0, min(int(cx / cell_w), GRID_SIZE - 1)
+                )
+
+                r = max(
+                    0, min(int(cy / cell_h), GRID_SIZE - 1)
+                )
+
+                grid_counts[(r, c)] += 1
+
+                cv2.rectangle(
+                    frame,
+                    (x1, y1),
+                    (x2, y2),
+                    (0, 255, 0),
+                    2
+                )
+
+        heatmap = []
+        alert_cells = []
+
+        # Generate heatmap
+        for r in range(GRID_SIZE):
+
+            for c in range(GRID_SIZE):
+
+                count = grid_counts[(r, c)]
+
+                ratio = min(
+                    count / CELL_CAPACITY, 1.0
+                )
+
+                heatmap.append({
+                    "r": r,
+                    "c": c,
+                    "count": count,
+                    "ratio": ratio
+                })
+
+                if ratio >= ALERT_THRESHOLD:
+
+                    alert_cells.append(
+                        (r, c, ratio, count)
+                    )
+
+                    cv2.rectangle(
+                        frame,
+                        (int(c * cell_w), int(r * cell_h)),
+                        (
+                            int((c + 1) * cell_w),
+                            int((r + 1) * cell_h)
+                        ),
+                        (0, 0, 255),
+                        2
+                    )
+
+        # Draw grid lines
+        for i in range(1, GRID_SIZE):
+
+            cv2.line(
+                frame,
+                (int(i * cell_w), 0),
+                (int(i * cell_w), h),
+                (0, 255, 255),
+                1
+            )
+
+            cv2.line(
+                frame,
+                (0, int(i * cell_h)),
+                (w, int(i * cell_h)),
+                (0, 255, 255),
+                1
+            )
+
+        now = time.time()
+
+        fps = round(
+            1 / max(now - start_time, 0.001), 1
+        )
+
+        alerts = [
+            {
+                "r": r,
+                "c": c,
+                "count": count,
+                "ratio": round(ratio, 2)
+            }
+            for r, c, ratio, count in alert_cells
+        ]
+
+        cv2.putText(
+            frame,
+            f"People: {total_people}",
+            (10, 25),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (0, 255, 255),
+            2
+        )
+
+        # Update existing dashboard
+        with state_lock:
+
+            shared["frame"] = frame
+            shared["heatmap"] = heatmap
+            shared["alert_cells"] = alert_cells
+            shared["counts_total"] = total_people
+            shared["fps"] = fps
+
+        # Save records every 30 seconds
+        if now - browser_last_save >= SAVE_INTERVAL_SECONDS:
+
+            browser_last_save = now
+
+            record = {
+                "timestamp": datetime.now().strftime(
+                    "%Y-%m-%d %H:%M:%S"
+                ),
+                "people": total_people,
+                "fps": fps,
+                "alerts": alerts
+            }
+
+            with LIVE_LOCK:
+
+                LIVE_DATASET.append(record)
+                LIVE_DATASET = LIVE_DATASET[-30:]
+
+                try:
+                    with open(LIVE_DATASET_FILE, "w") as f:
+                        json.dump(LIVE_DATASET, f, indent=2)
+                except Exception as e:
+                    print("[JSON ERROR]", e)
+
+            try:
+
+                save_live_record(
+                    total_people,
+                    fps,
+                    alerts
+                )
+
+            except Exception as e:
+
+                print("[DATABASE ERROR]", e)
+
+        # Convert annotated image for browser
+        success, buffer = cv2.imencode(
+            ".jpg",
+            frame
+        )
+
+        if not success:
+            return jsonify({"error": "Encoding failed"}), 500
+
+        encoded = base64.b64encode(
+            buffer.tobytes()
+        ).decode("utf-8")
+
+        return jsonify({
+            "status": "ok",
+            "people": total_people,
+            "fps": fps,
+            "alerts": alerts,
+            "image": encoded
+        })
+
+    except Exception as e:
+
+        print("[DETECTION ERROR]", str(e))
+        traceback.print_exc()
+
+        return jsonify({
+            "error": "Detection failed"
+        }), 500
+
+    finally:
+        browser_lock.release()
 # ------------------- Entrypoint -------------------
 
 if __name__ == "__main__":
